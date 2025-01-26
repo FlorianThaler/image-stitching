@@ -1,0 +1,7 @@
+opencv_image_stitcher:
+  keypoint_detector: 'orb' # choose one in ['orb', 'sift']
+  keypoint_matcher:
+    - name: 'brute_force'
+      enable: True
+      options:
+        use_knn: False

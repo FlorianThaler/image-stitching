@@ -1,0 +1,3 @@
+opencv_orb_key_point_detector:
+  params:
+    num_features: 666
