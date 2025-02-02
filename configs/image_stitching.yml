@@ -1,4 +1,4 @@
 image_stitcher:
   data:
     root_path: '/home/florian/Documents/personal_projects/image_stitching/data'
-    image_subdir: 'example_1'
+    image_subdir: 'example_4'

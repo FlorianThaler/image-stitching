@@ -120,11 +120,7 @@ if __name__ == '__main__':
     # main()
     setup_logger()
 
-    logging.info('bla...')
-
     config = setup_config_file()
     stitcher = OpenCVImageStitcher(config)
 
-    # stitcher.stitch_images_tree_like()
-    # stitcher.stitch_images_left_to_right()
-    stitcher.stitch_images_branches_first()
+    stitcher.stitch_images()

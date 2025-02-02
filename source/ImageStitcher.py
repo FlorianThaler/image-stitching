@@ -1,6 +1,4 @@
 from abc import abstractmethod
-
-from PyQt5.QtGui import QTransform
 from confuse import Configuration
 import os
 import cv2
@@ -14,7 +12,6 @@ import PIL.ImageDraw
 
 from source.data.CartesianData import CartesianImageDimensions
 from source.data.ImageData import Image, ImageMeta
-
 
 
 class BaseImageStitcher:
@@ -37,10 +34,6 @@ class BaseImageStitcher:
         pass
 
     @abstractmethod
-    def filter_keypoints(self):
-        pass
-
-    @abstractmethod
     def match_keypoints(self, descriptors_1: np.ndarray, descriptors_2: np.ndarray) -> np.ndarray:
         pass
 
@@ -51,6 +44,7 @@ class BaseImageStitcher:
     @abstractmethod
     def stitch_images(self):
         pass
+
 
 class OpenCVImageStitcher(BaseImageStitcher):
 
@@ -89,17 +83,8 @@ class OpenCVImageStitcher(BaseImageStitcher):
 
         return image_meta
 
-    def filter_keypoints(self):
-        pass
-
     def match_keypoints(self, descriptors_1: np.ndarray, descriptors_2: np.ndarray) -> List[cv2.DMatch]:
         matches = self._keypoint_matcher.match(descriptors_1, descriptors_2)
-        # matches = self._keypoint_matcher.knnMatch(descriptors_1, descriptors_2, k=2)
-        #
-        # matches_with_ratio = []
-        # for m, n in matches:
-        #     if m.distance < 0.5 * n.distance:  # Lowe's ratio test
-        #         matches_with_ratio.append(m)
         return [m for m in matches]
 
     def compute_homography(self, keypoint_array_1: np.ndarray, keypoint_array_2: np.ndarray) -> np.ndarray:
@@ -107,112 +92,14 @@ class OpenCVImageStitcher(BaseImageStitcher):
                                                   ransacReprojThreshold=5.0)
         return homography_matrix
 
-    def stitch_images_tree_like(self):
+    def stitch_images(self):
         self.load_images()
-        stitched_image_list_init = []
-        for i in range(0, len(self._images)):
-            image_array = self._images[i].get_image_array()
-            image_meta = self.detect_keypoints(image_array)
-            num_rows, num_cols = image_array.shape
-            image_poly_left = Polygon(((0, 0), (0, num_rows), (num_cols, num_rows),
-                                       (num_cols, 0), (0, 0)))
-            image = Image(image_array=image_array, keypoints=image_meta.keypoints,
-                               descriptors=image_meta.descriptors, image_poly=image_poly_left)
-            stitched_image_list_init.append(image)
+        num_images = len(self._images)
+        left_branch = [self._images[i] for i in range(0, num_images // 2 + 1)]
+        right_branch = [self._images[i] for i in range(num_images // 2, num_images)]
 
-        stitched_image_list = []
-        for i in range(0, len(stitched_image_list_init) - 1):
-            logging.info(i)
-
-            image_left = stitched_image_list_init[i]
-            image_right = stitched_image_list_init[i + 1]
-            image_array, image_poly, debug_image = self._stitch_image_pair(image_left, image_right)
-            image_meta = self.detect_keypoints(image_array)
-
-            stitched_image_list.append(Image(image_array=image_array, keypoints=image_meta.keypoints,
-                                             descriptors=image_meta.descriptors, image_poly=image_poly))
-
-
-
-        stitched_image_list_I = []
-        for i in range(0, len(stitched_image_list) - 1):
-            logging.info(i)
-
-            image_left = stitched_image_list[i]
-            image_right = stitched_image_list[i + 1]
-            image_array, image_poly, debug_image = self._stitch_image_pair(image_left, image_right)
-            image_meta = self.detect_keypoints(image_array)
-
-            stitched_image_list_I.append(Image(image_array=image_array, keypoints=image_meta.keypoints,
-                                             descriptors=image_meta.descriptors, image_poly=image_poly))
-
-            fig = plt.figure()
-            ax = fig.add_subplot(1, 1, 1)
-            ax.imshow(debug_image)
-            plt.show()
-
-        # image_array, image_poly = self._stitch_image_pair(stitched_image_list_I[1], stitched_image_list_I[2])
-
-    def stitch_images_branches_first(self):
-
-        self.load_images()
-
-        # stitch left branch
-        image_array_right = self._images[2].get_image_array()
-        image_meta_right = self.detect_keypoints(image_array_right)
-        num_rows_right, num_cols_right = image_array_right.shape
-        image_poly_right = Polygon(((0, 0), (0, num_rows_right), (num_cols_right, num_rows_right),
-                                   (num_cols_right, 0), (0, 0)))
-        image_right = Image(image_array=image_array_right, keypoints=image_meta_right.keypoints,
-                           descriptors=image_meta_right.descriptors, image_poly=image_poly_right)
-
-        for i in range(1, -1, -1):
-            image_array_left = self._images[i].get_image_array()
-            image_meta_left = self.detect_keypoints(image_array_left)
-            num_rows_left, num_cols_left = image_array_left.shape
-            image_poly_left = Polygon(((0, 0), (0, num_rows_left), (num_cols_left, num_rows_left),
-                                        (num_cols_left, 0), (0, 0)))
-            image_left = Image(image_array=image_array_left, keypoints=image_meta_left.keypoints,
-                                descriptors=image_meta_left.descriptors, image_poly=image_poly_left)
-
-            image_array_stitched, image_poly_stitched, debug_image = self._stitch_image_pair_right_dominant(image_left, image_right)
-
-            # update right image
-            image_meta_right = self.detect_keypoints(image_array_stitched)
-            image_right = Image(image_array=image_array_stitched, keypoints=image_meta_right.keypoints,
-                               descriptors=image_meta_right.descriptors, image_poly=image_poly_stitched)
-
-        image_meta = self.detect_keypoints(image_right.get_image_array())
-        image_branch_left = Image(image_array=image_right.get_image_array(), keypoints=image_meta.keypoints,
-                                  descriptors=image_meta.descriptors,
-                                  image_poly=image_right.image_poly)
-
-        # stitch right branch
-        image_array_left = self._images[2].get_image_array()
-        image_meta_left = self.detect_keypoints(image_array_left)
-        num_rows_left, num_cols_left = image_array_left.shape
-        image_poly_left = Polygon(((0, 0), (0, num_rows_left), (num_cols_left, num_rows_left),
-                                   (num_cols_left, 0), (0, 0)))
-        image_left = Image(image_array=image_array_left, keypoints=image_meta_left.keypoints,
-                           descriptors=image_meta_left.descriptors, image_poly=image_poly_left)
-
-        for i in range(3, 5):
-            image_array_right = self._images[i].get_image_array()
-            image_meta_right = self.detect_keypoints(image_array_right)
-            image_right = Image(image_array=image_array_right, keypoints=image_meta_right.keypoints,
-                                descriptors=image_meta_right.descriptors)
-
-            image_array_stitched, image_poly_stitched, debug_image = self._stitch_image_pair_left_dominant(image_left, image_right)
-
-            # update left image
-            image_meta_left = self.detect_keypoints(image_array_stitched)
-            image_left = Image(image_array=image_array_stitched, keypoints=image_meta_left.keypoints,
-                               descriptors=image_meta_left.descriptors, image_poly=image_poly_stitched)
-
-        image_meta = self.detect_keypoints(image_left.get_image_array())
-        image_branch_right = Image(image_array=image_left.get_image_array(), keypoints=image_meta.keypoints,
-                                   descriptors=image_meta.descriptors,
-                                   image_poly=image_left.image_poly)
+        image_branch_left = self._stitch_left_branch(left_branch)
+        image_branch_right = self._stitch_right_branch(right_branch)
 
         # now stitch branches with central image
 
@@ -228,10 +115,45 @@ class OpenCVImageStitcher(BaseImageStitcher):
 
         plt.show()
 
-    def stitch_images_left_to_right(self):
-        self.load_images()
+    def _stitch_left_branch(self, branch: List[Image]):
+        num_branch_images = len(branch)
 
-        image_array_left = self._images[0].get_image_array()
+        image_array_right = branch[num_branch_images - 1].get_image_array()
+        image_meta_right = self.detect_keypoints(image_array_right)
+        num_rows_right, num_cols_right = image_array_right.shape
+        image_poly_right = Polygon(((0, 0), (0, num_rows_right), (num_cols_right, num_rows_right),
+                                   (num_cols_right, 0), (0, 0)))
+        image_right = Image(image_array=image_array_right, keypoints=image_meta_right.keypoints,
+                            descriptors=image_meta_right.descriptors, image_poly=image_poly_right)
+
+        for i in range(num_branch_images - 2, -1, -1):
+            image_array_left = branch[i].get_image_array()
+            image_meta_left = self.detect_keypoints(image_array_left)
+            num_rows_left, num_cols_left = image_array_left.shape
+            image_poly_left = Polygon(((0, 0), (0, num_rows_left), (num_cols_left, num_rows_left),
+                                        (num_cols_left, 0), (0, 0)))
+            image_left = Image(image_array=image_array_left, keypoints=image_meta_left.keypoints,
+                               descriptors=image_meta_left.descriptors, image_poly=image_poly_left)
+
+            image_array_stitched, image_poly_stitched, debug_image = (
+                self._stitch_image_pair_right_dominant(image_left, image_right))
+
+            # update right image
+            image_meta_right = self.detect_keypoints(image_array_stitched)
+            image_right = Image(image_array=image_array_stitched, keypoints=image_meta_right.keypoints,
+                                descriptors=image_meta_right.descriptors, image_poly=image_poly_stitched)
+
+        image_meta = self.detect_keypoints(image_right.get_image_array())
+        image_branch_left = Image(image_array=image_right.get_image_array(), keypoints=image_meta.keypoints,
+                                  descriptors=image_meta.descriptors,
+                                  image_poly=image_right.image_poly)
+
+        return image_branch_left
+
+    def _stitch_right_branch(self, branch: List[Image]):
+        num_branch_images = len(branch)
+
+        image_array_left = branch[0].get_image_array()
         image_meta_left = self.detect_keypoints(image_array_left)
         num_rows_left, num_cols_left = image_array_left.shape
         image_poly_left = Polygon(((0, 0), (0, num_rows_left), (num_cols_left, num_rows_left),
@@ -239,71 +161,31 @@ class OpenCVImageStitcher(BaseImageStitcher):
         image_left = Image(image_array=image_array_left, keypoints=image_meta_left.keypoints,
                            descriptors=image_meta_left.descriptors, image_poly=image_poly_left)
 
-        for i in range(1, len(self._images)):
-            logging.info('stitch image pair ({:d}, {:d})'.format(i - 1, i))
-            image_array_right = self._images[i].get_image_array()
+        for i in range(1, num_branch_images):
+            image_array_right = branch[i].get_image_array()
             image_meta_right = self.detect_keypoints(image_array_right)
-            image_right = Image(image_array=image_array_right, keypoints=image_meta_right.keypoints,
-                                descriptors=image_meta_right.descriptors)
 
-            image_array_stitched, image_poly_stitched, debug_image = self._stitch_image_pair(image_left, image_right)
+            num_rows_right, num_cols_right = image_array_right.shape
+            image_poly_right = Polygon(((0, 0), (0, num_rows_right), (num_cols_right, num_rows_right),
+                                        (num_cols_right, 0), (0, 0)))
+
+            image_right = Image(image_array=image_array_right, keypoints=image_meta_right.keypoints,
+                                descriptors=image_meta_right.descriptors, image_poly=image_poly_right)
+
+
+            image_array_stitched, image_poly_stitched, debug_image = self._stitch_image_pair_left_dominant(image_left, image_right)
 
             # update left image
             image_meta_left = self.detect_keypoints(image_array_stitched)
             image_left = Image(image_array=image_array_stitched, keypoints=image_meta_left.keypoints,
                                descriptors=image_meta_left.descriptors, image_poly=image_poly_stitched)
 
-            fig = plt.figure()
-            ax_1 = fig.add_subplot(1, 2, 1)
-            ax_1.imshow(image_left.get_image_array())
-            ax_2 = fig.add_subplot(1, 2, 2)
-            ax_2.imshow(debug_image)
+        image_meta = self.detect_keypoints(image_left.get_image_array())
+        image_branch_right = Image(image_array=image_left.get_image_array(), keypoints=image_meta.keypoints,
+                                   descriptors=image_meta.descriptors,
+                                   image_poly=image_left.image_poly)
 
-            plt.show()
-
-    def _stitch_image_pair(self, image_left: Image, image_right: Image, invariant_side: str):
-        matches = self.match_keypoints(image_right.get_descriptors(), image_left.get_descriptors())
-        matches = sorted(matches, key=lambda x: x.distance)
-
-        keypoints_left = image_left.get_keypoints()
-        keypoints_right = image_right.get_keypoints()
-
-        homography_matrix = self.compute_homography(...)
-
-        output_image_dimensions = self.determine_output_image_dimensions(homography_matrix,
-                                                                         (image_left, image_right), invariant_side)
-        num_rows_output_image = output_image_dimensions.y_max - output_image_dimensions.y_min
-        num_cols_output_image = output_image_dimensions.x_max - output_image_dimensions.x_min
-
-        translation_matrix = np.array([[1, 0, -output_image_dimensions.x_min],
-                                       [0, 1, -output_image_dimensions.y_min], [0, 0, 1]])
-        transformation_matrix = translation_matrix.dot(homography_matrix)
-
-        # keypoint_dict = {
-        #     'left': image_left.get_keypoints(),
-        #     'right': image_right.get_keypoints()
-        # }
-        # homography_matrix = ...
-        #
-        # image_bounding_box_dict = {
-        #     'left': self._create_image_vertex_array(image_left),
-        #     'right': self._create_image_vertex_array(image_right)
-        # }
-        #
-        # image_poly_dict = {
-        #     'left': ,
-        #     'right':
-        # }
-        #
-        # transformed_image_bounding_box_dict = {
-        #
-        # }
-        #
-        # transformed_image_poly_dict = {
-        #
-        # }
-
-
+        return image_branch_right
 
     @staticmethod
     def determine_output_image_dimensions(transformation_matrix: np.ndarray,
@@ -311,14 +193,13 @@ class OpenCVImageStitcher(BaseImageStitcher):
         if invariant_side == 'left':
             # transform right image
 
-            vertex_array_transformed = cv2.perspectiveTransform(image_pair[1].get_bounding_box().vertex_array(),
+            vertex_array_transformed = cv2.perspectiveTransform(image_pair[1].get_bounding_box().vertex_array().reshape(-1, 1, 2),
                                                                 transformation_matrix).reshape(-1, 1, 2)
             vertex_array = image_pair[0].get_bounding_box().vertex_array().reshape(-1, 1, 2)
         elif invariant_side == 'right':
             # transform left image
 
-            vertex_array = image_pair[0].get_bounding_box().vertex_array().reshape(-1, 1, 2)
-            vertex_array_transformed = cv2.perspectiveTransform(vertex_array,
+            vertex_array_transformed = cv2.perspectiveTransform(image_pair[0].get_bounding_box().vertex_array().reshape(-1, 1, 2),
                                                                 transformation_matrix).reshape(-1, 1, 2)
             vertex_array = image_pair[1].get_bounding_box().vertex_array().reshape(-1, 1, 2)
         else:
@@ -330,7 +211,6 @@ class OpenCVImageStitcher(BaseImageStitcher):
         [x_max, y_max] = np.int32(points.max(axis=0).ravel() + 0.5)
 
         return CartesianImageDimensions(x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
-
 
     @staticmethod
     def insert_invariant_image(output_image, output_image_dimensions, image_pair: Tuple[Image, Image], invariant_side: str):
@@ -354,38 +234,64 @@ class OpenCVImageStitcher(BaseImageStitcher):
     @staticmethod
     def insert_transformed_image(output_image, image_pair: Tuple[Image, Image], homography_matrix,
                                  translation_matrix, invariant_side: str):
+        transformation_matrix = translation_matrix.dot(homography_matrix)
+
+
 
         if invariant_side == 'left':
-            pass
+            poly_left = image_pair[0].get_poly()
+            vertices_poly_left_shifted = cv2.perspectiveTransform(get_coordinates(poly_left).reshape(-1, 1, 2), translation_matrix)
+            poly_left_shifted = Polygon(
+                tuple([(x, y) for x, y in zip(vertices_poly_left_shifted.reshape(-1, 2)[:, 0],
+                                              vertices_poly_left_shifted.reshape(-1, 2)[:, 1])]))
+
+            poly_right = image_pair[1].get_poly()
+            vertices_poly_right_transformed = cv2.perspectiveTransform(get_coordinates(poly_right).reshape(-1, 1, 2),
+                                                                       transformation_matrix)
+            poly_right_transformed = Polygon(
+                tuple([(x, y) for x, y in zip(vertices_poly_right_transformed.reshape(-1, 2)[:, 0],
+                                              vertices_poly_right_transformed.reshape(-1, 2)[:, 1])]))
+
+            poly_diff = poly_right_transformed.difference(poly_left_shifted)
+            poly_union = poly_left_shifted.union(poly_right_transformed)
+
+            image_array = image_pair[1].get_image_array()
+
+            poly_invariant_shifted = poly_left_shifted
+
         elif invariant_side == 'right':
+
+
             poly_right = image_pair[1].get_poly()
             vertices_poly_right_shifted = cv2.perspectiveTransform(get_coordinates(poly_right).reshape(-1, 1, 2), translation_matrix)
-
             poly_right_shifted = Polygon(
                 tuple([(x, y) for x, y in zip(vertices_poly_right_shifted.reshape(-1, 2)[:, 0],
                                               vertices_poly_right_shifted.reshape(-1, 2)[:, 1])]))
 
-            transformation_matrix = translation_matrix.dot(homography_matrix)
             poly_left = image_pair[0].get_poly()
             vertices_poly_left_transformed = cv2.perspectiveTransform(get_coordinates(poly_left).reshape(-1, 1, 2),
                                                                       transformation_matrix)
             poly_left_transformed = Polygon(
                 tuple([(x, y) for x, y in zip(vertices_poly_left_transformed.reshape(-1, 2)[:, 0],
                                               vertices_poly_left_transformed.reshape(-1, 2)[:, 1])]))
-            diff = poly_left_transformed.difference(poly_right_shifted)
-            union = poly_right_shifted.union(poly_left_transformed)
+            poly_diff = poly_left_transformed.difference(poly_right_shifted)
+            poly_union = poly_right_shifted.union(poly_left_transformed)
 
             image_array = image_pair[0].get_image_array()
+
+            poly_invariant_shifted = poly_right_shifted
+
         else:
-            diff = None
             image_array = None
+            poly_union = None
+            poly_diff = None
+            poly_invariant_shifted = None
 
         num_rows, num_cols = output_image.shape
-        transformation_matrix = translation_matrix.dot(homography_matrix)
+
         image_array_transformed = cv2.warpPerspective(image_array, transformation_matrix,
                                                 (num_cols, num_rows))
-
-        diff_vertex_list = [(round(x), round(y)) for x, y in get_coordinates(diff)]
+        diff_vertex_list = [(round(x), round(y)) for x, y in get_coordinates(poly_diff)]
         tmp_img_diff = PIL.Image.new('L', (output_image.shape[1], output_image.shape[0]), 0)
         PIL.ImageDraw.Draw(tmp_img_diff).polygon(diff_vertex_list, outline=None, fill=1)
         mask_diff = np.array(tmp_img_diff)
@@ -393,7 +299,7 @@ class OpenCVImageStitcher(BaseImageStitcher):
         output_image_updated = output_image.copy()
         output_image_updated[mask_diff == 1] = image_array_transformed[mask_diff == 1]
 
-        return output_image_updated, union, poly_right_shifted
+        return output_image_updated, poly_union, poly_invariant_shifted
 
     def _stitch_image_pair_right_dominant(self, image_left: Image, image_right: Image):
         matches = self.match_keypoints(image_right.get_descriptors(), image_left.get_descriptors())
@@ -401,39 +307,14 @@ class OpenCVImageStitcher(BaseImageStitcher):
 
         keypoints_left = image_left.get_keypoints()
         keypoints_right = image_right.get_keypoints()
-                    # homography_matrix = self.compute_homography(
-                    #     np.array([keypoints_right[m.queryIdx].pt for m in matches]),
-                    #     np.array([keypoints_left[m.trainIdx].pt for m in matches]))
 
         homography_matrix = self.compute_homography(
             np.array([keypoints_left[m.trainIdx].pt for m in matches]),
             np.array([keypoints_right[m.queryIdx].pt for m in matches]))
 
-        # bbox_vertices_left = image_left.get_bounding_box().vertex_array().reshape(-1, 1, 2)
-        # bbox_vertices_right = image_right.get_bounding_box().vertex_array().reshape(-1, 1, 2)
-
-        # vertex_array_left = self._create_image_vertex_array(image_left)
-        # vertex_array_right = self._create_image_vertex_array(image_right)
-        # vertex_array_poly_right = get_coordinates(image_right.get_poly()).reshape(-1, 1, 2)
-
-        # vertices_image_box_left_tr = cv2.perspectiveTransform(vertex_array_right, homography_matrix)
-        # points = np.concatenate((vertex_array_right, vertices_image_box_left_tr), axis=0)
-        # [x_min, y_min] = np.int32(points.min(axis=0).ravel() - 0.5)
-        # [x_max, y_max] = np.int32(points.max(axis=0).ravel() + 0.5)
-        # transformed_image_dimensions = CartesianImageDimensions(x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
-        #
-        #
-        #
-        #
-        # num_rows_output_image = transformed_image_dimensions.y_max - transformed_image_dimensions.y_min
-        # num_cols_output_image = transformed_image_dimensions.x_max - transformed_image_dimensions.x_min
-        #
-        # translation_matrix = np.array([[1, 0, -transformed_image_dimensions.x_min],
-        #                                [0, 1, -transformed_image_dimensions.y_min], [0, 0, 1]])
-        # transformation_matrix = translation_matrix.dot(homography_matrix)
-
         output_image_dimensions = self.determine_output_image_dimensions(homography_matrix,
                                                                          (image_left, image_right), 'right')
+
         num_rows_output_image = output_image_dimensions.y_max - output_image_dimensions.y_min
         num_cols_output_image = output_image_dimensions.x_max - output_image_dimensions.x_min
         translation_matrix = np.array([[1, 0, -output_image_dimensions.x_min],
@@ -442,70 +323,18 @@ class OpenCVImageStitcher(BaseImageStitcher):
         output_image = np.zeros((num_rows_output_image, num_cols_output_image), dtype=np.uint8)
         output_image = self.insert_invariant_image(output_image, output_image_dimensions,
                                                    (image_left, image_right), 'right')
-        output_image, union, right = self.insert_transformed_image(output_image, (image_left, image_right),
+
+        output_image, poly_left, poly_right = self.insert_transformed_image(output_image, (image_left, image_right),
                                                      homography_matrix, translation_matrix, 'right')
 
-
-        # ###
-
-                # image_array_left_tr = cv2.warpPerspective(image_left.get_image_array(), transformation_matrix,
-                #                                            (num_cols_output_image, num_rows_output_image))
-                #
-                # vertices_image_poly_right_tr = cv2.perspectiveTransform(vertex_array_poly_right, translation_matrix)
-                # vertices_image_box_left_tr = cv2.perspectiveTransform(vertex_array_left, transformation_matrix)
-                #
-                #
-                # image_poly_right_tr = Polygon(tuple([(x, y) for x, y in zip(vertices_image_poly_right_tr.reshape(-1, 2)[:, 0],
-                #                                                            vertices_image_poly_right_tr.reshape(-1, 2)[:, 1])]))
-                #
-                # image_poly_left = Polygon(tuple([(round(vertex[0]), round(vertex[1]))
-                #                                   for vertex in vertices_image_box_left_tr.reshape(-1, 2).tolist()]))
-                #
-                #
-                # # num_rows, num_cols = image_right.get_image_array().shape
-                # #
-                # # output_image[-transformed_image_dimensions.y_min : num_rows - transformed_image_dimensions.y_min,
-                # #              -transformed_image_dimensions.x_min : num_cols - transformed_image_dimensions.x_min] \
-                # #     = image_right.get_image_array()
-                #
-                # diff = image_poly_left.difference(image_poly_right_tr)
-                # diff_vertex_list = [(round(x), round(y)) for x, y in get_coordinates(diff)]
-                # tmp_img_diff = PIL.Image.new('L', (output_image.shape[1], output_image.shape[0]), 0)
-                # PIL.ImageDraw.Draw(tmp_img_diff).polygon(diff_vertex_list, outline=None, fill=1)
-                # mask_diff = np.array(tmp_img_diff)
-                #
-                # output_image[mask_diff == 1] = image_array_left_tr[mask_diff == 1]
-
-
-
-
-                # output_image = self._insert_left_image(output_image, image_left, transformed_image_dimensions)
-                # output_image = self._insert_right_image(output_image, image_array_right_tr, image_poly_left_tr,
-                #                                         image_poly_right)
-
-
-
-
-
-
-        # return output_image, image_poly_right_tr.union(image_poly_left), output_image #debug_image
-
-        # debug_image = self._create_debug_image(output_image, vertices_image_poly_left_tr, vertices_image_box_right_tr)
-
-
-        debug_image = self._create_debug_image(output_image, get_coordinates(union).reshape(-1, 1, 2), get_coordinates(right).reshape(-1, 1, 2))
+        debug_image = self._create_debug_image(output_image, poly_left, poly_right)
 
         fig = plt.figure()
-        ax1 = fig.add_subplot(1, 2, 1)
-        ax1.imshow(output_image)
-
-        ax2 = fig.add_subplot(1, 2, 2)
-        ax2.imshow(debug_image)
-
+        ax = fig.add_subplot(1, 1, 1)
+        ax.imshow(debug_image)
         plt.show()
 
-
-        return output_image, union, output_image #debug_image
+        return output_image, poly_left, debug_image
 
 
     def _stitch_image_pair_left_dominant(self, image_left: Image, image_right: Image):
@@ -518,113 +347,62 @@ class OpenCVImageStitcher(BaseImageStitcher):
             np.array([keypoints_right[m.queryIdx].pt for m in matches]),
             np.array([keypoints_left[m.trainIdx].pt for m in matches]))
 
-        vertex_array_left = self._create_image_vertex_array(image_left)
-        vertex_array_right = self._create_image_vertex_array(image_right)
-        vertex_array_poly_left = get_coordinates(image_left.get_poly()).reshape(-1, 1, 2)
-
-        transformed_image_dimensions = self._retrieve_transformed_image_dimensions(vertex_array_left, vertex_array_right,
-                                                                                   homography_matrix)
-        num_rows_output_image = transformed_image_dimensions.y_max - transformed_image_dimensions.y_min
-        num_cols_output_image = transformed_image_dimensions.x_max - transformed_image_dimensions.x_min
-
-        translation_matrix = np.array([[1, 0, -transformed_image_dimensions.x_min],
-                                       [0, 1, -transformed_image_dimensions.y_min], [0, 0, 1]])
-        transformation_matrix = translation_matrix.dot(homography_matrix)
-
-        image_array_right_tr = cv2.warpPerspective(image_right.get_image_array(), transformation_matrix,
-                                         (num_cols_output_image, num_rows_output_image))
-
-        vertices_image_box_right_tr = cv2.perspectiveTransform(vertex_array_right, transformation_matrix)
-        vertices_image_poly_left_tr = cv2.perspectiveTransform(vertex_array_poly_left, translation_matrix)
-
-        image_poly_left_tr = Polygon(tuple([(x, y) for x, y in zip(vertices_image_poly_left_tr.reshape(-1, 2)[:, 0],
-                                                                   vertices_image_poly_left_tr.reshape(-1, 2)[:, 1])]))
-
-        image_poly_right = Polygon(tuple([(round(vertex[0]), round(vertex[1]))
-                                          for vertex in vertices_image_box_right_tr.reshape(-1, 2).tolist()]))
+        output_image_dimensions = self.determine_output_image_dimensions(homography_matrix,
+                                                                         (image_left, image_right), 'left')
+        num_rows_output_image = output_image_dimensions.y_max - output_image_dimensions.y_min
+        num_cols_output_image = output_image_dimensions.x_max - output_image_dimensions.x_min
+        translation_matrix = np.array([[1, 0, -output_image_dimensions.x_min],
+                                       [0, 1, -output_image_dimensions.y_min], [0, 0, 1]])
 
         output_image = np.zeros((num_rows_output_image, num_cols_output_image), dtype=np.uint8)
-        output_image = self._insert_left_image(output_image, image_left, transformed_image_dimensions)
-        output_image = self._insert_right_image(output_image, image_array_right_tr, image_poly_left_tr, image_poly_right)
+        output_image = self.insert_invariant_image(output_image, output_image_dimensions,
+                                                   (image_left, image_right), 'left')
+        output_image, poly_left, poly_right = self.insert_transformed_image(output_image, (image_left, image_right),
+                                                                            homography_matrix, translation_matrix,
+                                                                            'left')
 
-        # fig = plt.figure()
-        #
-        # ax1 = fig.add_subplot(1, 4, 1)
-        # ax1.imshow(image_left.get_image_array())
-        # ax2 = fig.add_subplot(1, 4, 2)
-        # ax2.imshow(image_right.get_image_array())
-        # ax3 = fig.add_subplot(1, 4, 3)
-        # ax3.imshow(image_array_right_tr)
-        # ax4 = fig.add_subplot(1, 4, 4)
-        # ax4.imshow(output_image)
-        #
-        #
-        #
-        #
-        #
-        debug_image = self._create_debug_image(output_image, vertices_image_poly_left_tr, vertices_image_box_right_tr)
-        #
-        # fig_ = plt.figure()
-        # ax = fig_.add_subplot(1, 1, 1)
-        # ax.imshow(debug_image)
-        #
-        # plt.show()
+        debug_image = self._create_debug_image(output_image, poly_left, poly_right)
 
 
-        return output_image, image_poly_left_tr.union(image_poly_right), debug_image
+        fig = plt.figure()
+        ax = fig.add_subplot(1, 1, 1)
+        ax.imshow(debug_image)
+        plt.show()
 
-    @staticmethod
-    def _create_image_vertex_array(image: Image) -> np.ndarray:
-        num_rows, num_cols = image.get_image_array().shape
-        vertex_array = np.array([[0, 0], [0, num_rows],
-                                [num_cols, num_rows], [num_cols, 0]], dtype=np.float32).reshape(-1, 1, 2)
-        return vertex_array
+        return output_image, poly_left, debug_image
 
     @staticmethod
     def _retrieve_transformed_image_dimensions(vertex_array_left: np.ndarray, vertex_array_right: np.ndarray,
                                                transformation_matrix: np.ndarray) -> CartesianImageDimensions:
-        vertices_image_box_right_tr = cv2.perspectiveTransform(vertex_array_right, transformation_matrix)
-        points = np.concatenate((vertex_array_left, vertices_image_box_right_tr), axis=0)
+        vertices_image_box_left_tr = cv2.perspectiveTransform(vertex_array_left, transformation_matrix)
+        points = np.concatenate((vertex_array_right, vertices_image_box_left_tr), axis=0)
         [x_min, y_min] = np.int32(points.min(axis=0).ravel() - 0.5)
         [x_max, y_max] = np.int32(points.max(axis=0).ravel() + 0.5)
         return CartesianImageDimensions(x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
 
     @staticmethod
-    def _insert_left_image(output_image_array: np.ndarray, image_left: Image,
-                           transformed_image_dimensions: CartesianImageDimensions) -> np.ndarray:
-        image_array = output_image_array.copy()
-        num_rows, num_cols = image_left.get_image_array().shape
-
-        image_array[-transformed_image_dimensions.y_min : num_rows - transformed_image_dimensions.y_min,
-                    -transformed_image_dimensions.x_min : num_cols - transformed_image_dimensions.x_min] \
-            = image_left.get_image_array()
-
-        return image_array
-
-    @staticmethod
-    def _insert_right_image(output_image_array: np.ndarray, image_array_right_tr: np.ndarray,
-                            image_poly_left: Polygon, image_poly_right: Polygon) -> np.ndarray:
-        image_array = output_image_array.copy()
-        image_shape = image_array.shape
-
-        diff = image_poly_right.difference(image_poly_left)
-        diff_vertex_list = [(round(x), round(y)) for x, y in get_coordinates(diff)]
-        tmp_img_diff = PIL.Image.new('L', (image_shape[1], image_shape[0]), 0)
-        PIL.ImageDraw.Draw(tmp_img_diff).polygon(diff_vertex_list, outline=None, fill=1)
-        mask_diff = np.array(tmp_img_diff)
-
-        image_array[mask_diff == 1] = image_array_right_tr[mask_diff == 1]
-        return image_array
-
-    @staticmethod
-    def _create_debug_image(stitched_image: np.ndarray, vertices_image_poly_left: np.ndarray,
-                            vertices_image_box_right: np.ndarray) -> np.ndarray:
+    def _create_debug_image(stitched_image: np.ndarray, poly_left: Polygon,
+                            poly_right: Polygon) -> np.ndarray:
         debug_image = stitched_image.copy()
         debug_image = cv2.cvtColor(debug_image, cv2.COLOR_GRAY2BGR)
-        debug_image = cv2.polylines(debug_image, np.int32([vertices_image_poly_left]), isClosed=True,
+
+        vertices_poly_left = get_coordinates(poly_left).reshape(-1, 1, 2)
+        vertices_poly_right = get_coordinates(poly_right).reshape(-1, 1, 2)
+        debug_image = cv2.polylines(debug_image, np.int32([vertices_poly_left]), isClosed=True,
                                   color=(199, 119, 0), thickness=2)
-        debug_image = cv2.polylines(debug_image, np.int32([vertices_image_box_right]), isClosed=True,
-                                  color=(199, 0, 0), thickness=2)
+        debug_image = cv2.polylines(debug_image, np.int32([vertices_poly_right]), isClosed=True,
+                                  color=(199, 0, 0), thickness=1)
+
+
+
+        #
+        # un = poly_right.union(poly_left)
+        # vv = get_coordinates(un).reshape(-1, 1, 2)
+        # debug_image = cv2.polylines(debug_image, np.int32([vv]), isClosed=True,
+        #                             color=(0, 0, 199), thickness=2)
+
+
+
 
         return debug_image
 
