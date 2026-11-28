@@ -1,4 +1,4 @@
-# image_stitching
+# image-stitching
 
 * Implementation of panorama image stitching using several helper methods from
 OpenCV. 
