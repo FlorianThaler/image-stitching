@@ -1,4 +1,6 @@
 image_stitcher:
   data:
-    root_path: '/home/florian/Documents/personal_projects/image_stitching/data'
+    # root_path is relative to the project root (absolute paths are allowed too);
+    # override on the command line with --data-dir, and image_subdir with --example
+    root_path: 'examples'
     image_subdir: 'example_4'

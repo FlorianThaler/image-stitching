@@ -6,11 +6,15 @@ venv*/
 .idea/
 .vscode/
 # debug / output folders from stitching runs
-data/*_debug*/
+examples/*_debug*/
 output/
 # OS files
 .DS_Store
 Thumbs.db
+# editor swap/backup files
+*.swp
+*.swo
+*~
 
 # --- standard Python template below ---
 # Byte-compiled / optimized / DLL files

@@ -1,6 +1,4 @@
 numpy>=2.2
-scipy>=1.15
-matplotlib>=3.10
 opencv-python>=4.11,<5
 pillow>=11.1
 shapely>=2.0

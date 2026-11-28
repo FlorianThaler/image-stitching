@@ -3,22 +3,28 @@ from confuse import Configuration
 import os
 import cv2
 import numpy as np
-from typing import List, Tuple
-from matplotlib import pyplot as plt
+from pathlib import Path
+from typing import List, Optional, Tuple
 import logging
 from shapely import Polygon, get_coordinates
 import PIL.Image
 import PIL.ImageDraw
 
-from source.data.CartesianData import CartesianImageDimensions
-from source.data.ImageData import Image, ImageMeta
+from image_stitching.data.CartesianData import CartesianImageDimensions
+from image_stitching.data.ImageData import Image, ImageMeta
 
 
 class BaseImageStitcher:
 
-    def __init__(self, config: Configuration):
+    def __init__(self, config: Configuration, project_root: Optional[Path] = None,
+                 debug_dir: Optional[Path] = None):
         self._images = []
-        self._root_path = config['image_stitcher']['data']['root_path'].get()
+        self._debug_dir = Path(debug_dir) if debug_dir is not None else None
+        self._debug_image_counter = 0
+        root_path = Path(config['image_stitcher']['data']['root_path'].get())
+        if not root_path.is_absolute() and project_root is not None:
+            root_path = Path(project_root) / root_path
+        self._root_path = str(root_path)
         self._image_subdir = config['image_stitcher']['data']['image_subdir'].get()
 
     def load_images(self):
@@ -42,14 +48,15 @@ class BaseImageStitcher:
         pass
 
     @abstractmethod
-    def stitch_images(self):
+    def stitch_images(self) -> np.ndarray:
         pass
 
 
 class OpenCVImageStitcher(BaseImageStitcher):
 
-    def __init__(self, config: Configuration):
-        super().__init__(config)
+    def __init__(self, config: Configuration, project_root: Optional[Path] = None,
+                 debug_dir: Optional[Path] = None):
+        super().__init__(config, project_root=project_root, debug_dir=debug_dir)
 
         self._setup(config)
 
@@ -70,10 +77,8 @@ class OpenCVImageStitcher(BaseImageStitcher):
             if item['name'] == 'brute_force' and item['enable']:
                 if item['options']['use_knn']:
                     self._keypoint_matcher = cv2.BFMatcher.create(cv2.NORM_HAMMING, crossCheck=False)
-                            # self._keypoint_matcher = cv2.BFMatcher.create(cv2.NORM_L1, crossCheck=False)
                 else:
                     self._keypoint_matcher = cv2.BFMatcher.create(cv2.NORM_HAMMING, crossCheck=True)
-                            # self._keypoint_matcher = cv2.BFMatcher.create(cv2.NORM_L1, crossCheck=False)
             else:
                 logging.info('unknown/invalid configuration')
 
@@ -92,7 +97,7 @@ class OpenCVImageStitcher(BaseImageStitcher):
                                                   ransacReprojThreshold=5.0)
         return homography_matrix
 
-    def stitch_images(self):
+    def stitch_images(self) -> np.ndarray:
         self.load_images()
         num_images = len(self._images)
         left_branch = [self._images[i] for i in range(0, num_images // 2 + 1)]
@@ -105,15 +110,7 @@ class OpenCVImageStitcher(BaseImageStitcher):
 
         final_img, _, _ = self._stitch_image_pair_left_dominant(image_branch_left, image_branch_right)
 
-        fig = plt.figure()
-        ax_1 = fig.add_subplot(1, 3, 1)
-        ax_1.imshow(image_branch_left.get_image_array())
-        ax_2 = fig.add_subplot(1, 3, 2)
-        ax_2.imshow(image_branch_right.get_image_array())
-        ax_3 = fig.add_subplot(1, 3, 3)
-        ax_3.imshow(final_img)
-
-        plt.show()
+        return final_img
 
     def _stitch_left_branch(self, branch: List[Image]):
         num_branch_images = len(branch)
@@ -328,11 +325,7 @@ class OpenCVImageStitcher(BaseImageStitcher):
                                                      homography_matrix, translation_matrix, 'right')
 
         debug_image = self._create_debug_image(output_image, poly_left, poly_right)
-
-        fig = plt.figure()
-        ax = fig.add_subplot(1, 1, 1)
-        ax.imshow(debug_image)
-        plt.show()
+        self._save_debug_image(debug_image)
 
         return output_image, poly_left, debug_image
 
@@ -362,12 +355,7 @@ class OpenCVImageStitcher(BaseImageStitcher):
                                                                             'left')
 
         debug_image = self._create_debug_image(output_image, poly_left, poly_right)
-
-
-        fig = plt.figure()
-        ax = fig.add_subplot(1, 1, 1)
-        ax.imshow(debug_image)
-        plt.show()
+        self._save_debug_image(debug_image)
 
         return output_image, poly_left, debug_image
 
@@ -380,6 +368,15 @@ class OpenCVImageStitcher(BaseImageStitcher):
         [x_max, y_max] = np.int32(points.max(axis=0).ravel() + 0.5)
         return CartesianImageDimensions(x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
 
+    def _save_debug_image(self, debug_image: np.ndarray) -> None:
+        if self._debug_dir is None:
+            return
+        self._debug_image_counter += 1
+        self._debug_dir.mkdir(parents=True, exist_ok=True)
+        debug_image_path = self._debug_dir / f'pair_{self._debug_image_counter:02d}.png'
+        if not cv2.imwrite(str(debug_image_path), debug_image):
+            raise IOError(f'could not write debug image to {debug_image_path}')
+
     @staticmethod
     def _create_debug_image(stitched_image: np.ndarray, poly_left: Polygon,
                             poly_right: Polygon) -> np.ndarray:
@@ -389,121 +386,9 @@ class OpenCVImageStitcher(BaseImageStitcher):
         vertices_poly_left = get_coordinates(poly_left).reshape(-1, 1, 2)
         vertices_poly_right = get_coordinates(poly_right).reshape(-1, 1, 2)
         debug_image = cv2.polylines(debug_image, np.int32([vertices_poly_left]), isClosed=True,
-                                  color=(199, 119, 0), thickness=2)
+                                  color=(0, 119, 199), thickness=2)
         debug_image = cv2.polylines(debug_image, np.int32([vertices_poly_right]), isClosed=True,
-                                  color=(199, 0, 0), thickness=1)
-
-
-
-        #
-        # un = poly_right.union(poly_left)
-        # vv = get_coordinates(un).reshape(-1, 1, 2)
-        # debug_image = cv2.polylines(debug_image, np.int32([vv]), isClosed=True,
-        #                             color=(0, 0, 199), thickness=2)
-
-
-
+                                  color=(0, 0, 199), thickness=1)
 
         return debug_image
 
-
-
-
-
-
-
-    #
-    # @staticmethod
-    # def draw_matches(img1, keypoints1, img2, keypoints2, matches):
-    #     r, c = img1.shape[:2]
-    #     r1, c1 = img2.shape[:2]
-    #
-    #     # Create a blank image with the size of the first image + second image
-    #     output_img = np.zeros((max([r, r1]), c + c1, 3), dtype='uint8')
-    #     output_img[:r, :c, :] = np.dstack([img1, img1, img1])
-    #     output_img[:r1, c:c + c1, :] = np.dstack([img2, img2, img2])
-    #
-    #     # Go over all of the matching points and extract them
-    #     for match in matches:
-    #         img1_idx = match.queryIdx
-    #         img2_idx = match.trainIdx
-    #         (x1, y1) = keypoints1[img1_idx].pt
-    #         (x2, y2) = keypoints2[img2_idx].pt
-    #
-    #         # Draw circles on the keypoints
-    #         cv2.circle(output_img, (int(x1), int(y1)), 4, (0, 255, 255), 1)
-    #         cv2.circle(output_img, (int(x2) + c, int(y2)), 4, (0, 255, 255), 1)
-    #
-    #         # Connect the same keypoints
-    #         cv2.line(output_img, (int(x1), int(y1)), (int(x2) + c, int(y2)), (0, 255, 255), 1)
-    #
-    #     return output_img
-    #
-    #
- #
-    #
-    #
-    #
-    # def ransac(self, good_pts):
-    #     import random
-    #     best_inliers = []
-    #     final_H = []
-    #     t = 5
-    #     for i in range(5000):
-    #
-    #         random_pts = random.choices(good_pts, k=4)
-    #         H = self.homography(random_pts)
-    #         inliers = []
-    #         for pt in good_pts:
-    #             p = np.array([pt[0], pt[1], 1]).reshape(3, 1)
-    #             p_1 = np.array([pt[2], pt[3], 1]).reshape(3, 1)
-    #             Hp = np.dot(H, p)
-    #             Hp = Hp / Hp[2]
-    #             dist = np.linalg.norm(p_1 - Hp)
-    #
-    #             if dist < t: inliers.append(pt)
-    #
-    #         if len(inliers) > len(best_inliers):
-    #             best_inliers, final_H = inliers, H
-    #     return final_H
-    #
-    # @staticmethod
-    # def homography(points):
-    #     A = []
-    #     for pt in points:
-    #         x, y = pt[0], pt[1]
-    #         X, Y = pt[2], pt[3]
-    #         A.append([x, y, 1, 0, 0, 0, -1 * X * x, -1 * X * y, -1 * X])
-    #         A.append([0, 0, 0, x, y, 1, -1 * Y * x, -1 * Y * y, -1 * Y])
-    #
-    #     A = np.array(A)
-    #     u, s, vh = np.linalg.svd(A)
-    #     H = (vh[-1, :].reshape(3, 3))
-    #     H = H / H[2, 2]
-    #     return H
-    #
-    #
-    # def match_keypoint(self, key_points1, key_points2, descriptor1, descriptor2):
-    #     #k-Nearest neighbours between each descriptor
-    #     i = 0
-    #     k=2
-    #     all_matches = []
-    #     for d1 in descriptor1:
-    #       dist = []
-    #       j = 0
-    #       for d2 in descriptor2:
-    #           dist.append([i, j, np.linalg.norm(d1 - d2)])
-    #           j = j + 1
-    #       dist.sort(key=lambda x: x[2])
-    #       all_matches.append(dist[0:k])
-    #       i = i + 1
-    #
-    #     # Ratio test to get good matches
-    #     good_matches = []
-    #     for m, n in all_matches:
-    #         if m[2] < 0.75*n[2]:
-    #             left_pt = key_points1[m[0]].pt
-    #             right_pt = key_points2[m[1]].pt
-    #             good_matches.append(
-    #                 [left_pt[0], left_pt[1], right_pt[0], right_pt[1]])
-    #     return good_matches

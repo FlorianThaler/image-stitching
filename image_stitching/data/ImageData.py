@@ -1,10 +1,10 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import numpy as np
 from typing import List
 from cv2 import KeyPoint
 from shapely import Polygon
 
-from source.data.CartesianData import Coordinate
+from image_stitching.data.CartesianData import Coordinate
 
 @dataclass
 class ImageMeta:
