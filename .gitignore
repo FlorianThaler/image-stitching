@@ -1,3 +1,18 @@
+# --- project-specific ---
+# virtual environments (any name)
+.venv*/
+venv*/
+# IDE
+.idea/
+.vscode/
+# debug / output folders from stitching runs
+data/*_debug*/
+output/
+# OS files
+.DS_Store
+Thumbs.db
+
+# --- standard Python template below ---
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
